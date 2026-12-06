@@ -1302,6 +1302,324 @@ document.addEventListener('click',function(e){if(e.target.closest&&e.target.clos
 var ro0=window.renderOwnerChip;if(typeof ro0==='function'){window.renderOwnerChip=renderOwnerChip=function(){var r=ro0.apply(this,arguments);setTimeout(todo,50);return r}}
 })();
 </script>
+<script>
+/* ============================================================
+   Suma de gastos del mes  ·  gastos personales / de tienda
+   Se abre tocando el cuadro "Total Mes" o el total de la barra
+   de abajo. Deja marcar (tipo check list) los gastos que quieras
+   y guardar esa suma en un historial. Todo va aparte de la app:
+   no toca la base de gastos (cgp_db), solo la lee.
+   ============================================================ */
+(function () {
+  'use strict';
+  var CLAVE = 'cgp_sumas';
+  var MESES = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
+  var est = { mes: '', sel: {}, etiqueta: '', tipo: '' };
+
+  function num(n) {
+    n = +n || 0;
+    return n.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function hoyISO() {
+    var d = new Date();
+    return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+  }
+  function mesDelPicker() {
+    var inp = document.getElementById('current-date-picker');
+    var v = (inp && inp.value) || '';
+    if (!/^\d{4}-\d{2}$/.test(v.slice(0, 7))) v = hoyISO();
+    return v.slice(0, 7);
+  }
+  function nombreMes(ym) {
+    var y = ym.slice(0, 4), m = +ym.slice(5, 7);
+    return (MESES[m - 1] || ym) + ' ' + y;
+  }
+  function diaCorto(f) { return f.slice(8, 10) + '/' + f.slice(5, 7); }
+  function sumarMes(m) {
+    var a = +m.slice(5, 7), b = a + 1, y = +m.slice(0, 4);
+    if (b > 12) { b = 1; y++; }
+    return y + '-' + ('0' + b).slice(-2);
+  }
+  function restarMes(m) {
+    var a = +m.slice(5, 7), b = a - 1, y = +m.slice(0, 4);
+    if (b < 1) { b = 12; y--; }
+    return y + '-' + ('0' + b).slice(-2);
+  }
+  // Todos los gastos del mes, del más nuevo al más viejo
+  function gastosDelMes(ym) {
+    var db = (typeof window.db === 'object' && window.db) || {};
+    var out = [];
+    Object.keys(db).forEach(function (f) {
+      if (String(f).slice(0, 7) !== ym) return;
+      var lista = db[f] || [];
+      for (var i = 0; i < lista.length; i++) {
+        out.push({ fecha: f, clave: f + '|' + (lista[i] && lista[i].id != null ? lista[i].id : 'i' + i), g: lista[i] || {} });
+      }
+    });
+    out.sort(function (x, y2) { return x.fecha < y2.fecha ? 1 : (x.fecha > y2.fecha ? -1 : 0); });
+    return out;
+  }
+  function totalDe(lista) {
+    var t = { n: 0, bs: 0, usd: 0 };
+    lista.forEach(function (x) {
+      t.n++;
+      t.bs += +x.g.amountBs || 0;
+      t.usd += +x.g.amountUsd || 0;
+    });
+    return t;
+  }
+  function leerHistorial() {
+    try { var v = JSON.parse(localStorage.getItem(CLAVE) || '[]'); return Object.prototype.toString.call(v) === '[object Array]' ? v : []; }
+    catch (e) { return []; }
+  }
+  function guardarHistorial(a) {
+    try { localStorage.setItem(CLAVE, JSON.stringify(a)); } catch (e) {}
+  }
+
+  function css() {
+    if (document.getElementById('rsmEstilo')) return;
+    var st = document.createElement('style');
+    st.id = 'rsmEstilo';
+    st.textContent =
+      '#rsmOverlay{position:fixed;inset:0;background:rgba(15,23,42,.65);z-index:9999;display:flex;align-items:flex-start;justify-content:center;padding:14px;overflow:auto;font-family:inherit}'
+      + '#rsmBox{background:#fff;border-radius:18px;width:100%;max-width:640px;margin:auto;padding:16px;box-shadow:0 20px 60px rgba(0,0,0,.4);color:#0f172a}'
+      + '#rsmBox h3{margin:0;font-size:17px;font-weight:900}'
+      + '.rsmTop{display:flex;align-items:center;justify-content:space-between;gap:8px}'
+      + '.rsmMes{display:flex;align-items:center;gap:8px}'
+      + '.rsmFlecha{border:1px solid #cbd5e1;background:#f8fafc;border-radius:10px;width:34px;height:34px;font-size:16px;font-weight:900;color:#334155;cursor:pointer}'
+      + '.rsmTot{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}'
+      + '.rsmCaja{flex:1;min-width:130px;border:1px solid #e2e8f0;border-radius:12px;padding:8px 10px;background:#f8fafc}'
+      + '.rsmCaja b{display:block;font-size:15px}'
+      + '.rsmCaja span{font-size:11px;color:#64748b;text-transform:uppercase;font-weight:700}'
+      + '.rsmLista{max-height:38vh;overflow:auto;border:1px solid #e2e8f0;border-radius:12px}'
+      + '.rsmFila{display:flex;align-items:center;gap:9px;padding:8px 10px;border-bottom:1px solid #f1f5f9}'
+      + '.rsmFila:last-child{border-bottom:0}'
+      + '.rsmFila.cat{background:#eef2ff}'
+      + '.rsmFila input{width:19px;height:19px;flex:none}'
+      + '.rsmD{font-size:11px;color:#64748b;font-weight:700;width:44px;flex:none}'
+      + '.rsmTxt{flex:1;min-width:0}'
+      + '.rsmTxt b{display:block;font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
+      + '.rsmTxt i{font-size:11px;color:#94a3b8;font-style:normal}'
+      + '.rsmMon{text-align:right;font-size:12px;font-weight:800;flex:none}'
+      + '.rsmMon i{display:block;font-style:normal;font-size:11px;color:#059669;font-weight:700}'
+      + '.rsmBtns{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}'
+      + '.rsmBtn{border:0;border-radius:11px;padding:9px 13px;font-size:13px;font-weight:700;cursor:pointer}'
+      + '.rsmPri{background:#2563eb;color:#fff}'
+      + '.rsmSec{background:#f1f5f9;color:#334155}'
+      + '.rsmOk{background:#059669;color:#fff}'
+      + '.rsmPeligro{background:#fee2e2;color:#b91c1c}'
+      + '.rsmInp{flex:1;min-width:150px;border:1px solid #cbd5e1;border-radius:11px;padding:9px 11px;font-size:13px}'
+      + '.rsmHist{margin-top:12px;border-top:1px solid #e2e8f0;padding-top:10px}'
+      + '.rsmH{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid #f1f5f9;font-size:13px}'
+      + '.rsmH b{flex:1;font-weight:700}'
+      + '.rsmH small{color:#64748b;font-size:11px;display:block;font-weight:600}'
+      + '.rsmMini{border:0;background:#f1f5f9;color:#334155;border-radius:9px;padding:6px 9px;font-size:12px;font-weight:700;cursor:pointer}'
+      + '.rsmVacio{padding:14px;text-align:center;color:#94a3b8;font-size:13px}'
+      + '.rsmAyuda{font-size:11px;color:#64748b;margin-top:6px}';
+    document.head.appendChild(st);
+  }
+
+  function cerrar() {
+    var o = document.getElementById('rsmOverlay');
+    if (o) o.remove();
+  }
+
+  function pintar() {
+    css();
+    var ym = est.mes || mesDelPicker();
+    est.mes = ym;
+    var lista = gastosDelMes(ym);
+    var mapa = {};
+    lista.forEach(function (x) { mapa[x.clave] = x; });
+    var marcadas = lista.filter(function (x) { return est.sel[x.clave]; });
+    var tm = totalDe(lista), ts = totalDe(marcadas);
+    var hist = leerHistorial();
+
+    var filas = lista.map(function (x) {
+      var g = x.g, on = est.sel[x.clave] ? ' checked' : '';
+      return '<label class="rsmFila' + (on ? ' cat' : '') + '" data-rsm-clave="' + esc(x.clave) + '">'
+        + '<input type="checkbox"' + on + ' onchange="window.__rsmMarcar(this)">'
+        + '<span class="rsmD">' + esc(diaCorto(x.fecha)) + '</span>'
+        + '<span class="rsmTxt"><b>' + esc(g.description || '(sin descripción)') + '</b><i>' + esc(g.category || '') + (g.time ? (' · ' + esc(g.time)) : '') + '</i></span>'
+        + '<span class="rsmMon">Bs. ' + num(g.amountBs) + '<i>$ ' + num(g.amountUsd) + '</i></span></label>';
+    }).join('');
+
+    var histHtml = hist.length ? hist.slice().reverse().map(function (h) {
+      return '<div class="rsmH"><b>' + esc(h.etiqueta) + '<small>' + esc(nombreMes(h.mes)) + ' · ' + (h.n || 0) + ' gastos · guardado ' + esc(String(h.guardado || '').slice(0, 10)) + '</small></b>'
+        + '<span style="text-align:right">Bs. ' + num(h.bs) + '<small>$ ' + num(h.usd) + '</small></span>'
+        + '<button class="rsmMini" onclick="window.__rsmVer(\'' + esc(h.id) + '\')">Ver</button>'
+        + '<button class="rsmMini rsmPeligro" onclick="window.__rsmBorrar(\'' + esc(h.id) + '\')">🗑</button></div>';
+    }).join('') : '<div class="rsmVacio">Todavía no has guardado ninguna suma.</div>';
+
+    var html = '<div id="rsmBox" onclick="event.stopPropagation()">'
+      + '<div class="rsmTop"><h3>🧮 Gastos de ' + esc(nombreMes(ym)) + '</h3>'
+      + '<button class="rsmFlecha" onclick="window.__rsmCerrar()">✕</button></div>'
+      + '<div class="rsmMes" style="margin-top:8px"><button class="rsmFlecha" onclick="window.__rsmMes(-1)">‹</button>'
+      + '<span style="font-weight:800">' + esc(nombreMes(ym)) + '</span>'
+      + '<button class="rsmFlecha" onclick="window.__rsmMes(1)">›</button>'
+      + '<span class="rsmAyuda" style="margin:0 0 0 6px">' + lista.length + ' gastos en el mes (' + num(tm.bs) + ' Bs / $ ' + num(tm.usd) + ')</span></div>'
+      + '<div class="rsmTot">'
+      + '<div class="rsmCaja"><span>Marcados</span><b>' + ts.n + ' de ' + lista.length + '</b></div>'
+      + '<div class="rsmCaja"><span>Suma en bolívares</span><b style="color:#1d4ed8">Bs. ' + num(ts.bs) + '</b></div>'
+      + '<div class="rsmCaja"><span>Suma en dólares</span><b style="color:#059669">$ ' + num(ts.usd) + '</b></div>'
+      + '</div>'
+      + '<div class="rsmLista">' + (filas || '<div class="rsmVacio">No hay gastos en ' + esc(nombreMes(ym)) + '.</div>') + '</div>'
+      + '<div class="rsmBtns">'
+      + '<button class="rsmBtn rsmSec" onclick="window.__rsmTodos(1)">Marcar todos</button>'
+      + '<button class="rsmBtn rsmSec" onclick="window.__rsmTodos(0)">Ninguno</button>'
+      + '</div>'
+      + '<div class="rsmBtns" style="margin-top:12px">'
+      + '<input class="rsmInp" id="rsmNombre" placeholder="Nombre de esta suma (ej. Gastos personales)" value="' + esc(est.etiqueta) + '">'
+      + '<button class="rsmBtn rsmSec" onclick="window.__rsmNombre(\'Gastos personales\')">Personales</button>'
+      + '<button class="rsmBtn rsmSec" onclick="window.__rsmNombre(\'Gastos de tienda\')">Tienda</button>'
+      + '<button class="rsmBtn rsmOk" onclick="window.__rsmGuardar()">💾 Guardar suma</button>'
+      + '</div>'
+      + '<div class="rsmHist"><div style="font-weight:900;font-size:13px;margin-bottom:4px">📚 Historial de sumas guardadas</div>' + histHtml + '</div>'
+      + '</div>';
+
+    var o = document.getElementById('rsmOverlay');
+    if (!o) {
+      o = document.createElement('div');
+      o.id = 'rsmOverlay';
+      o.setAttribute('onclick', 'window.__rsmCerrar()');
+      document.body.appendChild(o);
+    }
+    o.innerHTML = html;
+    var inp = document.getElementById('rsmNombre');
+    if (inp) inp.oninput = function () { est.etiqueta = this.value; };
+  }
+
+  function abrir(mes, claves) {
+    est.mes = mes || mesDelPicker();
+    est.sel = {};
+    if (claves && claves.length) claves.forEach(function (k) { est.sel[k] = 1; });
+    pintar();
+  }
+  function aviso(t, clase) {
+    var m = document.getElementById('rsmAviso');
+    if (!m) {
+      m = document.createElement('div');
+      m.id = 'rsmAviso';
+      m.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:10000;padding:10px 16px;border-radius:12px;font-size:13px;font-weight:700;color:#fff;box-shadow:0 10px 30px rgba(0,0,0,.35)';
+      document.body.appendChild(m);
+    }
+    m.style.background = clase === 'error' ? '#dc2626' : '#0f172a';
+    m.textContent = t;
+    clearTimeout(m._t);
+    m._t = setTimeout(function () { if (m.parentNode) m.remove(); }, 2500);
+  }
+
+  window.__rsmCerrar = cerrar;
+  window.__rsmMes = function (d) { est.mes = d > 0 ? sumarMes(est.mes) : restarMes(est.mes); pintar(); };
+  window.__rsmMarcar = function (chk) {
+    var f = chk.closest ? chk.closest('[data-rsm-clave]') : null;
+    var k = f ? f.getAttribute('data-rsm-clave') : '';
+    if (!k) return;
+    if (chk.checked) est.sel[k] = 1; else delete est.sel[k];
+    var inp = document.getElementById('rsmNombre');
+    if (inp) est.etiqueta = inp.value;
+    pintar();
+  };
+  window.__rsmTodos = function (on) {
+    est.sel = {};
+    if (on) gastosDelMes(est.mes).forEach(function (x) { est.sel[x.clave] = 1; });
+    var inp = document.getElementById('rsmNombre');
+    if (inp) est.etiqueta = inp.value;
+    pintar();
+  };
+  window.__rsmNombre = function (t) { est.etiqueta = t; pintar(); };
+  window.__rsmGuardar = function () {
+    var inp = document.getElementById('rsmNombre');
+    var et = (inp ? inp.value : est.etiqueta || '').trim();
+    var lista = gastosDelMes(est.mes).filter(function (x) { return est.sel[x.clave]; });
+    if (!et) { aviso('Ponle nombre: «Gastos personales» o «Gastos de tienda».', 'error'); return; }
+    if (!lista.length) { aviso('Marca al menos un gasto para sumar.', 'error'); return; }
+    var t = totalDe(lista);
+    var h = leerHistorial();
+    h.push({
+      id: 's' + Date.now() + Math.floor(Math.random() * 1000),
+      guardado: new Date().toISOString(),
+      etiqueta: et, tipo: /tienda|negocio/i.test(et) ? 'tienda' : (/persona/i.test(et) ? 'personal' : 'otra'),
+      mes: est.mes, n: t.n, bs: t.bs, usd: t.usd,
+      claves: lista.map(function (x) { return x.clave; })
+    });
+    guardarHistorial(h);
+    est.etiqueta = et;
+    aviso('Guardado: ' + et + ' — Bs. ' + num(t.bs) + ' / $ ' + num(t.usd));
+    pintar();
+  };
+  window.__rsmVer = function (id) {
+    var h = leerHistorial().filter(function (x) { return x.id === id; })[0];
+    if (!h) return;
+    est.etiqueta = h.etiqueta || '';
+    abrir(h.mes, h.claves || []);
+  };
+  window.__rsmBorrar = function (id) {
+    var h = leerHistorial().filter(function (x) { return x.id === id; })[0];
+    if (!h) return;
+    if (!confirm('¿Borrar la suma «' + h.etiqueta + '» del ' + nombreMes(h.mes) + '?')) return;
+    guardarHistorial(leerHistorial().filter(function (x) { return x.id !== id; }));
+    pintar();
+  };
+
+  /* --- El cuadro del total del mes abre la lista --- */
+  function esZonaDelTotal(t) {
+    if (!t || !t.closest) return false;
+    var hijos = ['summary-month-bs', 'summary-month-usd', 'summary-month-name', 'bar-month-total-bs', 'bar-month-total-usd', 'bar-month-name'];
+    for (var i = 0; i < hijos.length; i++) {
+      var e = document.getElementById(hijos[i]);
+      if (!e) continue;
+      var caja = e;
+      // sube hasta la tarjeta (indigo) o la barra de abajo
+      while (caja && caja !== document.body) {
+        var cl = String(caja.className || '');
+        if (cl.indexOf('from-indigo-900') >= 0 || cl.indexOf('sticky') >= 0 || cl.indexOf('bg-indigo-') >= 0) break;
+        caja = caja.parentElement;
+      }
+      if (caja && caja !== document.body && caja.contains(t)) return true;
+    }
+    return false;
+  }
+  var intentos = 0;
+  function arrancar() {
+    css();
+    // que se note que se puede tocar
+    ['summary-month-bs', 'summary-month-usd', 'summary-month-name', 'bar-month-total-bs', 'bar-month-total-usd', 'bar-month-name'].forEach(function (id) {
+      var e = document.getElementById(id);
+      if (!e) return;
+      e.style.cursor = 'pointer';
+      e.title = 'Toca para ver y sumar los gastos del mes';
+    });
+    var tarjeta = document.getElementById('summary-month-bs');
+    if (tarjeta) {
+      var p = tarjeta;
+      while (p && p !== document.body && String(p.className || '').indexOf('from-indigo-900') < 0) p = p.parentElement;
+      if (p && p !== document.body && !p.dataset.rsmListo) { p.dataset.rsmListo = '1'; p.style.cursor = 'pointer'; p.onclick = function () { abrir(); }; }
+    } else if (intentos++ < 12) {
+      setTimeout(arrancar, 800);   // la app todavía no había dibujado: reintenta
+    }
+    if (!arrancar.oido) {
+      arrancar.oido = 1;
+      document.addEventListener('click', function (ev) {
+        if (ev.target && ev.target.closest && ev.target.closest('#rsmOverlay')) return;
+        if (esZonaDelTotal(ev.target)) { ev.preventDefault(); abrir(); }
+      }, true);
+    }
+  }
+  // Solo en la app del dueño (Modo dueño activado)
+  function arrancarDueno() { try { if (typeof ownerKey === 'function' && ownerKey()) arrancar(); } catch (e) {} }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { setTimeout(arrancarDueno, 700); });
+  else setTimeout(arrancarDueno, 700);
+
+  // Para las pruebas
+  window.__rsm = { gastosDelMes: gastosDelMes, totalDe: totalDe, leerHistorial: leerHistorial, guardarHistorial: guardarHistorial, nombreMes: nombreMes, sumarMes: sumarMes, restarMes: restarMes };
+})();
+</script>
 <script>/* GOA · Vista previa del reporte en pantalla (antes de imprimir, PDF, Excel o WhatsApp) */
 (function(){
 if(typeof generateReport!=='function')return;
