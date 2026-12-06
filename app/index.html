@@ -1670,5 +1670,14 @@ window.vpAbrirReporte=abrir;
 })();
 </script>
 
+<script>/* GOA · Modo dueño = licencia completa al instante (sin reiniciar la app) */
+(function(){
+ function own(){try{return typeof ownerKey==='function'&&!!ownerKey()}catch(e){return false}}
+ function aplicar(){if(!own())return;try{applyLic()}catch(e){}try{refreshPlanUI()}catch(e){}try{renderLicBanner()}catch(e){}}
+ if(typeof canWrite==='function'){var cw=canWrite;canWrite=function(){return own()||cw.apply(this,arguments)}}
+ if(typeof renderOwnerChip==='function'){var rc=renderOwnerChip;renderOwnerChip=function(){var x=rc.apply(this,arguments);aplicar();return x}}
+ aplicar();
+})();
+</script>
 </body>
 </html>
