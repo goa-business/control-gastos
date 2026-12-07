@@ -263,7 +263,9 @@ mark.cg-hit{background:#fde047;color:#000;border-radius:3px;padding:0 1px}
  <div class="hint">TOCA LA PANTALLA PARA ENTRAR</div>
  <div class="pt-brand">Una app de <b>GOA Business</b> · © 2026</div>
 </div>
-<script>function entrarSistema(){var p=document.getElementById("portada");if(!p)return;p.classList.add("out");window.scrollTo(0,0);if(window.afterEnter)window.afterEnter();}</script>
+<script>/* Entrar con un solo toque: responde al apenas tocar (aunque el dedo se mueva un poco) y espera a que la app termine de cargar */
+function entrarSistema(){var p=document.getElementById("portada");if(!p||p.dataset.e)return;p.dataset.e="1";p.classList.add("out");window.scrollTo(0,0);(function go(n){if(window.afterEnter){window.afterEnter()}else if(n<150){setTimeout(function(){go(n+1)},100)}})(0);}
+(function(){var p=document.getElementById("portada");if(!p)return;["pointerup","touchend"].forEach(function(ev){p.addEventListener(ev,entrarSistema,{passive:true})});})();</script>
 
     <!-- Header principal -->
     <header class="bg-slate-900 text-white shadow-md sticky top-0 z-30 no-print">
